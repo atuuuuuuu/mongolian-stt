@@ -23,7 +23,7 @@ from transformers import (Seq2SeqTrainer, Seq2SeqTrainingArguments, WhisperForCo
                           WhisperProcessor)
 
 from evaluate_stt import SETS
-from progress import ProgressCallback, mark
+from progress import ProgressCallback, event, mark
 from text import normalize
 
 TRAIN_DATA = "tsejavhaa/mongolian-stt-clean"  # CC-BY-4.0: Common Voice + FLEURS train/dev + MBSpeech
@@ -48,6 +48,7 @@ def test_sentences() -> set[str]:
 class Collator:
     processor: WhisperProcessor
     decoder_start: int
+    dtype: torch.dtype = torch.float32  # the model's weights: test-time generate() has no autocast
 
     def __call__(self, rows):
         feats = self.processor.feature_extractor([r["wav"] for r in rows], sampling_rate=16000,
@@ -56,7 +57,7 @@ class Collator:
         ids = labels["input_ids"].masked_fill(labels["attention_mask"].ne(1), -100)
         if (ids[:, 0] == self.decoder_start).all():  # the model adds the start token itself
             ids = ids[:, 1:]
-        return {"input_features": feats, "labels": ids}
+        return {"input_features": feats.to(self.dtype), "labels": ids}
 
 
 def main():
@@ -68,7 +69,8 @@ def main():
     ap.add_argument("--accum", type=int, default=2)
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--freeze-encoder", action="store_true", help="train the decoder only (less memory, faster)")
-    ap.add_argument("--save-steps", type=int, default=500)
+    ap.add_argument("--save-steps", type=int, default=500, help="save and upload a checkpoint every N steps")
+    ap.add_argument("--eval-steps", type=int, default=500, help="score the test clips every N steps (slow)")
     ap.add_argument("--limit", type=int, help="use only N training clips (smoke test)")
     ap.add_argument("--eval-clips", type=int, default=400, help="validation clips scored at each save")
     ap.add_argument("--lora", action="store_true", help="LoRA adapters on a frozen 16-bit model (8 GB GPUs)")
@@ -95,7 +97,8 @@ def main():
     model.generation_config.forced_decoder_ids = None
     model.config.apply_spec_augment = True  # SpecAugment: cheap regularization for a small dataset
     model.config.mask_time_prob = 0.05
-    model.config.use_cache = False
+    model.config.use_cache = False  # training: incompatible with activation checkpointing
+    model.generation_config.use_cache = True  # tests: without the cache, writing text is ~10x slower
     if args.freeze_encoder:
         model.freeze_encoder()
     if args.lora:
@@ -162,14 +165,14 @@ def main():
         bf16=bf16,
         # 8-bit Adam fits full large-v3-turbo on 16 GB; LoRA has few weights, so plain Adam is fine.
         optim="adamw_bnb_8bit" if cuda and not args.lora else "adamw_torch",
-        eval_strategy="steps",
-        eval_steps=args.save_steps,
+        eval_strategy="steps" if args.eval_steps > 0 else "no",
+        eval_steps=args.eval_steps if args.eval_steps > 0 else None,
         save_steps=args.save_steps,
         save_total_limit=2,
         logging_steps=25,
         predict_with_generate=True,
         generation_max_length=225,
-        load_best_model_at_end=True,
+        load_best_model_at_end=False,  # saves every few steps don't line up with tests; 1 pass ends on the best anyway
         metric_for_best_model="wer",
         greater_is_better=False,
         remove_unused_columns=False,
@@ -182,7 +185,7 @@ def main():
         hub_private_repo=True,
     )
     trainer = Seq2SeqTrainer(model=model, args=targs, train_dataset=train, eval_dataset=val,
-                             data_collator=Collator(processor, model.config.decoder_start_token_id),
+                             data_collator=Collator(processor, model.config.decoder_start_token_id, dtype),
                              compute_metrics=metrics, processing_class=processor,
                              callbacks=[ProgressCallback(info)])
 
@@ -192,18 +195,22 @@ def main():
     trainer.save_model(args.out)
     if cuda:
         print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
-    if args.no_hub:
-        return
-    mark("uploading", f"Uploading the final model to {args.hub_repo}")
-    trainer.push_to_hub(language="mn", finetuned_from=args.model, dataset=[TRAIN_DATA],
-                        tasks="automatic-speech-recognition")
+    if not args.no_hub:  # adapter first: merging below removes the adapter layers
+        mark("uploading", f"Uploading the final model to {args.hub_repo}")
+        trainer.push_to_hub(language="mn", finetuned_from=args.model, dataset=[TRAIN_DATA],
+                            tasks="automatic-speech-recognition")
     if args.lora:  # a plain Whisper model, usable by faster-whisper and try_mic.py
         merged = trainer.model.merge_and_unload()
         merged_dir = os.path.join(args.out, "merged")
         merged.save_pretrained(merged_dir)
         processor.save_pretrained(merged_dir)
-        merged.push_to_hub(f"{args.hub_repo}-merged", private=True)
-        processor.push_to_hub(f"{args.hub_repo}-merged", private=True)
+        event(f"Merged model saved to {merged_dir}")
+        if not args.no_hub:
+            merged.push_to_hub(f"{args.hub_repo}-merged", private=True)
+            processor.push_to_hub(f"{args.hub_repo}-merged", private=True)
+    if args.no_hub:
+        mark("finished", "Done (local only)")
+        return
     mark("finished", f"Done. Model at huggingface.co/{args.hub_repo}"
          + (f" (ready-to-use copy: {args.hub_repo}-merged)" if args.lora else ""))
 

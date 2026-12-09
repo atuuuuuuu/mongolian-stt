@@ -16,7 +16,7 @@ def event(msg):  # same format as progress.event, without importing transformers
     with open(os.path.join(RUN_DIR, "events.log"), "a", encoding="utf-8") as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {msg}\n")
 
-COMMON = ["--lora", "--epochs", "1", "--save-steps", "500"]
+COMMON = ["--lora", "--epochs", "1", "--save-steps", "25", "--eval-steps", "0"]  # tests are too slow mid-run; scored after
 JOBS = [
     # A: decoder half only. The encoder stays plain Whisper, so this is fast.
     ("decoder", ["--freeze-encoder", "--no-grad-ckpt", "--batch", "8", "--accum", "4",
@@ -58,12 +58,21 @@ def main():
         if os.path.exists(done):
             continue
         event(f"Queue: starting job '{name}' ({' '.join(args)})")
-        code, start = run(args)
-        if code != 0 and "--no-grad-ckpt" in args and name == "full" and log_has_oom(start):
-            event("Out of GPU memory: restarting with the memory-saving trick on (slower)")
-            code, start = run([a for a in args if a != "--no-grad-ckpt"])
-        if code != 0 or status() != "finished":
-            event(f"Queue: job '{name}' did not finish (status {status()}), queue stopped")
+        for attempt in range(4):  # a crash retries from the last Hugging Face checkpoint
+            code, start = run(args)
+            if code == 0 and status() == "finished":
+                break
+            if status() == "stopped" or os.path.exists(os.path.join(RUN_DIR, "STOP")):
+                event(f"Queue: job '{name}' stopped by you, queue stopped")
+                return
+            if "--no-grad-ckpt" in args and name == "full" and log_has_oom(start):
+                event("Out of GPU memory: restarting with the memory-saving trick on (slower)")
+                args = [a for a in args if a != "--no-grad-ckpt"]
+            elif attempt < 3:
+                event(f"Queue: job '{name}' crashed, retrying in 1 minute (try {attempt + 2} of 4)")
+                time.sleep(60)
+        else:
+            event(f"Queue: job '{name}' failed 4 times, queue stopped")
             return
         open(done, "w").close()
     event("Queue: all jobs finished")
