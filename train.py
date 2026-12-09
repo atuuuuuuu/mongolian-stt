@@ -82,9 +82,11 @@ def main():
 
     unseen = test_sentences()
     ds = load_dataset(TRAIN_DATA).cast_column("audio", Audio(decode=False))
-    before = len(ds["train"])
-    ds["train"] = ds["train"].filter(lambda t: normalize(t) not in unseen, input_columns="sentence_raw")
-    print(f"removed {before - len(ds['train'])} training clips whose text is in the FLEURS test set")
+    # The "fleurs" part of this corpus contains FLEURS test clips (833 train, 30 validation).
+    for split in ("train", "validation"):
+        before = len(ds[split])
+        ds[split] = ds[split].filter(lambda t: normalize(t) not in unseen, input_columns="sentence_raw")
+        print(f"removed {before - len(ds[split])} {split} clips whose text is in the FLEURS test set")
     if args.limit:
         ds["train"] = ds["train"].shuffle(seed=0).select(range(args.limit))
         ds["validation"] = ds["validation"].select(range(min(args.limit // 4 + 1, len(ds["validation"]))))
