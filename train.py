@@ -120,6 +120,7 @@ def main():
         warmup_ratio=0.05,
         num_train_epochs=args.epochs,
         gradient_checkpointing=True,
+        ddp_find_unused_parameters=False,
         fp16=cuda and not bf16,
         bf16=bf16,
         optim="adamw_bnb_8bit" if cuda else "adamw_torch",  # 8-bit Adam: fits large-v3-turbo on 16 GB

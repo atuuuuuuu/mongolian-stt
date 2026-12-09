@@ -33,7 +33,7 @@ uv sync
 uv run python evaluate_stt.py --model Blgn94/whisper-small-mn-v3 --set fleurs --limit 24
 ```
 
-GPU: open [`colab.ipynb`](colab.ipynb) in Google Colab, choose a T4 GPU, add a Hugging Face write token as the secret `HF_TOKEN`, and run the cells. Training pushes a checkpoint to the Hub every 500 steps; if the session is cut off, run it again and it resumes.
+GPU: open [`colab.ipynb`](colab.ipynb) in Kaggle (GPU T4 x2, Internet on) or Google Colab (T4 GPU), add a Hugging Face write token as the secret `HF_TOKEN`, and run the cells. Training pushes a checkpoint to the Hub every 500 steps; if the session is cut off, run it again and it resumes.
 
 ## Files
 
