@@ -42,6 +42,10 @@ else:
         chunks = []
         with sd.InputStream(samplerate=SR, channels=1, dtype="float32",
                             callback=lambda d, *_: chunks.append(d.copy())):
-            input("Recording... Enter = stop")
-        if chunks:
-            transcribe(np.concatenate(chunks)[:, 0])
+            input("Recording... speak now, then Enter = stop")
+        audio = np.concatenate(chunks)[:, 0] if chunks else np.zeros(0, np.float32)
+        if np.abs(audio).max(initial=0) < 1e-3:
+            print("Heard only silence. Allow the mic: System Settings > Privacy & Security > Microphone > Terminal.\n")
+            continue
+        print(f"Transcribing {len(audio) / SR:.1f} s...")
+        transcribe(audio)
