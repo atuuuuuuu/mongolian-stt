@@ -22,13 +22,17 @@ args = ap.parse_args()
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 print(f"Loading {args.model} on {device} (first time downloads ~1.6 GB)...")
 asr = pipeline("automatic-speech-recognition", model=args.model, device=device,
-               torch_dtype=torch.float16 if device == "cuda" else torch.float32)
+               dtype=torch.float32 if device == "cpu" else torch.float16)  # 32-bit swaps on an 8 GB Mac: 142 s vs 7 s
 
 
 def transcribe(audio):
     out = asr({"raw": audio, "sampling_rate": SR}, chunk_length_s=30, batch_size=4,
               generate_kwargs={"language": "mongolian", "task": "transcribe"})
     print("\n>>", out["text"].strip(), "\n")
+
+
+asr({"raw": np.zeros(SR, np.float32), "sampling_rate": SR})  # warm-up: the first call is 3x slower
+print("Ready.")
 
 
 if args.files:
