@@ -2,6 +2,9 @@
 
     python train.py --model openai/whisper-large-v3-turbo --hub-repo <user>/whisper-turbo-mn
 
+On an 8 GB GPU (RTX 3070) add --lora: the base model stays frozen in 16-bit and only small
+adapter layers are trained. The merged model is pushed to <hub-repo>-merged at the end.
+
 Checkpoints are pushed to the Hugging Face repo every --save-steps, so a session that gets
 cut off resumes where it stopped: run the same command again.
 """
@@ -20,6 +23,7 @@ from transformers import (Seq2SeqTrainer, Seq2SeqTrainingArguments, WhisperForCo
                           WhisperProcessor)
 
 from evaluate_stt import SETS
+from progress import ProgressCallback, mark
 from text import normalize
 
 TRAIN_DATA = "tsejavhaa/mongolian-stt-clean"  # CC-BY-4.0: Common Voice + FLEURS train/dev + MBSpeech
@@ -66,11 +70,24 @@ def main():
     ap.add_argument("--freeze-encoder", action="store_true", help="train the decoder only (less memory, faster)")
     ap.add_argument("--save-steps", type=int, default=500)
     ap.add_argument("--limit", type=int, help="use only N training clips (smoke test)")
+    ap.add_argument("--eval-clips", type=int, default=400, help="validation clips scored at each save")
+    ap.add_argument("--lora", action="store_true", help="LoRA adapters on a frozen 16-bit model (8 GB GPUs)")
+    ap.add_argument("--lora-r", type=int, default=32)
+    ap.add_argument("--no-hub", action="store_true", help="keep checkpoints local only (tests)")
+    ap.add_argument("--max-steps", type=int, default=-1, help="stop after N steps (tests)")
     ap.add_argument("--out", default="ckpt")
     args = ap.parse_args()
+    if args.lora and args.lr == 1e-5:
+        args.lr = 1e-4  # adapters start from zero and need a larger step than full fine-tuning
+    info = {"model": args.model, "data": TRAIN_DATA, "hub": None if args.no_hub else args.hub_repo,
+            "mode": "LoRA" if args.lora else "full", "batch": args.batch * args.accum, "lr": args.lr}
+    mark("loading", f"Loading {args.model} and {TRAIN_DATA}", reset=True, info=info)
 
+    cuda = torch.cuda.is_available()
+    bf16 = cuda and torch.cuda.is_bf16_supported()
     processor = WhisperProcessor.from_pretrained(args.model, language="mongolian", task="transcribe")
-    model = WhisperForConditionalGeneration.from_pretrained(args.model)
+    dtype = (torch.bfloat16 if bf16 else torch.float16) if (args.lora and cuda) else torch.float32
+    model = WhisperForConditionalGeneration.from_pretrained(args.model, dtype=dtype)
     model.generation_config.language = "mongolian"
     model.generation_config.task = "transcribe"
     model.generation_config.forced_decoder_ids = None
@@ -79,6 +96,12 @@ def main():
     model.config.use_cache = False
     if args.freeze_encoder:
         model.freeze_encoder()
+    if args.lora:
+        from peft import LoraConfig, get_peft_model
+        model = get_peft_model(model, LoraConfig(
+            r=args.lora_r, lora_alpha=2 * args.lora_r, lora_dropout=0.05, bias="none",
+            target_modules=["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]))
+        model.print_trainable_parameters()
 
     unseen = test_sentences()
     ds = load_dataset(TRAIN_DATA).cast_column("audio", Audio(decode=False))
@@ -90,7 +113,12 @@ def main():
     if args.limit:
         ds["train"] = ds["train"].shuffle(seed=0).select(range(args.limit))
         ds["validation"] = ds["validation"].select(range(min(args.limit // 4 + 1, len(ds["validation"]))))
+    if len(ds["validation"]) > args.eval_clips:  # generating text for every clip is slow
+        ds["validation"] = ds["validation"].shuffle(seed=0).select(range(args.eval_clips))
 
+    info.update(train_clips=len(ds["train"]), eval_clips=len(ds["validation"]))
+    mark("loading", f"Data ready: {len(ds['train'])} training clips, {len(ds['validation'])} test clips",
+         info=info)
     tok = processor.tokenizer
 
     def prep(row):
@@ -109,8 +137,6 @@ def main():
         ref, hyp = [ref[i] for i in keep], [hyp[i] for i in keep]
         return {"wer": 100 * jiwer.wer(ref, hyp), "cer": 100 * jiwer.cer(ref, hyp)}
 
-    cuda = torch.cuda.is_available()
-    bf16 = cuda and torch.cuda.is_bf16_supported()
     targs = Seq2SeqTrainingArguments(
         output_dir=args.out,
         per_device_train_batch_size=args.batch,
@@ -120,10 +146,12 @@ def main():
         warmup_steps=0.05,  # below 1 = fraction of all steps (transformers 5 dropped warmup_ratio)
         num_train_epochs=args.epochs,
         gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},  # needed with frozen LoRA base weights
         ddp_find_unused_parameters=False,
-        fp16=cuda and not bf16,
+        fp16=cuda and not bf16 and not args.lora,
         bf16=bf16,
-        optim="adamw_bnb_8bit" if cuda else "adamw_torch",  # 8-bit Adam: fits large-v3-turbo on 16 GB
+        # 8-bit Adam fits full large-v3-turbo on 16 GB; LoRA has few weights, so plain Adam is fine.
+        optim="adamw_bnb_8bit" if cuda and not args.lora else "adamw_torch",
         eval_strategy="steps",
         eval_steps=args.save_steps,
         save_steps=args.save_steps,
@@ -135,23 +163,39 @@ def main():
         metric_for_best_model="wer",
         greater_is_better=False,
         remove_unused_columns=False,
-        dataloader_num_workers=2,
+        dataloader_num_workers=0 if os.name == "nt" else 2,  # Windows workers can't pickle the transform
         report_to="none",
-        push_to_hub=True,
+        max_steps=args.max_steps,
+        push_to_hub=not args.no_hub,
         hub_model_id=args.hub_repo,
         hub_strategy="checkpoint",  # pushes last-checkpoint/ so a new session can resume
         hub_private_repo=True,
     )
     trainer = Seq2SeqTrainer(model=model, args=targs, train_dataset=train, eval_dataset=val,
                              data_collator=Collator(processor, model.config.decoder_start_token_id),
-                             compute_metrics=metrics, processing_class=processor)
+                             compute_metrics=metrics, processing_class=processor,
+                             callbacks=[ProgressCallback(info)])
 
-    resume = _fetch_last_checkpoint(args.hub_repo, args.out)
+    resume = None if args.no_hub else _fetch_last_checkpoint(args.hub_repo, args.out)
     trainer.train(resume_from_checkpoint=resume)
     processor.save_pretrained(args.out)
     trainer.save_model(args.out)
+    if cuda:
+        print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
+    if args.no_hub:
+        return
+    mark("uploading", f"Uploading the final model to {args.hub_repo}")
     trainer.push_to_hub(language="mn", finetuned_from=args.model, dataset=[TRAIN_DATA],
                         tasks="automatic-speech-recognition")
+    if args.lora:  # a plain Whisper model, usable by faster-whisper and try_mic.py
+        merged = trainer.model.merge_and_unload()
+        merged_dir = os.path.join(args.out, "merged")
+        merged.save_pretrained(merged_dir)
+        processor.save_pretrained(merged_dir)
+        merged.push_to_hub(f"{args.hub_repo}-merged", private=True)
+        processor.push_to_hub(f"{args.hub_repo}-merged", private=True)
+    mark("finished", f"Done. Model at huggingface.co/{args.hub_repo}"
+         + (f" (ready-to-use copy: {args.hub_repo}-merged)" if args.lora else ""))
 
 
 def _batch(prep, batch):
@@ -171,4 +215,8 @@ def _fetch_last_checkpoint(repo: str, out: str):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException as e:  # show crashes and Ctrl+C in the monitor too
+        mark("error", f"Stopped with an error: {type(e).__name__}: {e}")
+        raise

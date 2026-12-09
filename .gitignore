@@ -3,3 +3,6 @@ results/*.jsonl
 ckpt/
 __pycache__/
 results/
+ckpt-test/
+run/
+*.log
