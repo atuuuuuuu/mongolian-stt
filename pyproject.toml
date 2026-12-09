@@ -1,0 +1,19 @@
+[project]
+name = "mongolian-stt"
+version = "0.1.0"
+description = "Mongolian (Khalkha, Cyrillic) speech-to-text: Whisper fine-tuned on free, openly licensed data"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "torch>=2.4",
+    "transformers>=4.46",
+    "datasets>=3.0",
+    "jiwer>=3.0",
+    "soundfile>=0.12",
+    "librosa>=0.10",
+    "huggingface_hub>=0.26",
+    "pandas>=2.0",
+    "accelerate>=1.16.0",
+]
+
+[tool.uv]
+package = false
