@@ -117,7 +117,7 @@ def main():
         per_device_eval_batch_size=args.batch,
         gradient_accumulation_steps=args.accum,
         learning_rate=args.lr,
-        warmup_ratio=0.05,
+        warmup_steps=0.05,  # below 1 = fraction of all steps (transformers 5 dropped warmup_ratio)
         num_train_epochs=args.epochs,
         gradient_checkpointing=True,
         ddp_find_unused_parameters=False,
