@@ -75,12 +75,14 @@ def main():
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--no-hub", action="store_true", help="keep checkpoints local only (tests)")
     ap.add_argument("--max-steps", type=int, default=-1, help="stop after N steps (tests)")
+    ap.add_argument("--no-grad-ckpt", action="store_true",
+                    help="keep all activations in memory: about 25%% faster, needs more GPU memory")
     ap.add_argument("--out", default="ckpt")
     args = ap.parse_args()
     if args.lora and args.lr == 1e-5:
         args.lr = 1e-4  # adapters start from zero and need a larger step than full fine-tuning
     info = {"model": args.model, "data": TRAIN_DATA, "hub": None if args.no_hub else args.hub_repo,
-            "mode": "LoRA" if args.lora else "full", "batch": args.batch * args.accum, "lr": args.lr}
+            "mode": ("LoRA" if args.lora else "full") + (", decoder only" if args.freeze_encoder else ""), "batch": args.batch * args.accum, "lr": args.lr}
     mark("loading", f"Loading {args.model} and {TRAIN_DATA}", reset=True, info=info)
 
     cuda = torch.cuda.is_available()
@@ -100,7 +102,9 @@ def main():
         from peft import LoraConfig, get_peft_model
         model = get_peft_model(model, LoraConfig(
             r=args.lora_r, lora_alpha=2 * args.lora_r, lora_dropout=0.05, bias="none",
-            target_modules=["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]))
+            # decoder only: adapters skip the encoder, so no gradients flow through its 32 layers
+            target_modules=(r".*decoder.*\.(q_proj|k_proj|v_proj|out_proj|fc1|fc2)" if args.freeze_encoder
+                            else ["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"])))
         model.print_trainable_parameters()
 
     unseen = test_sentences()
@@ -110,6 +114,12 @@ def main():
         before = len(ds[split])
         ds[split] = ds[split].filter(lambda t: normalize(t) not in unseen, input_columns="sentence_raw")
         print(f"removed {before - len(ds[split])} {split} clips whose text is in the FLEURS test set")
+        # Whisper's decoder takes at most 448 tokens; longer texts are also longer than the 30 s it hears.
+        before = len(ds[split])
+        ds[split] = ds[split].filter(
+            lambda texts: [len(ids) <= MAX_LABEL_TOKENS for ids in processor.tokenizer(texts).input_ids],
+            input_columns="sentence_raw", batched=True, batch_size=1000)
+        mark("loading", f"Removed {before - len(ds[split])} {split} clips with text too long for Whisper")
     if args.limit:
         ds["train"] = ds["train"].shuffle(seed=0).select(range(args.limit))
         ds["validation"] = ds["validation"].select(range(min(args.limit // 4 + 1, len(ds["validation"]))))
@@ -145,7 +155,7 @@ def main():
         learning_rate=args.lr,
         warmup_steps=0.05,  # below 1 = fraction of all steps (transformers 5 dropped warmup_ratio)
         num_train_epochs=args.epochs,
-        gradient_checkpointing=True,
+        gradient_checkpointing=not args.no_grad_ckpt,
         gradient_checkpointing_kwargs={"use_reentrant": False},  # needed with frozen LoRA base weights
         ddp_find_unused_parameters=False,
         fp16=cuda and not bf16 and not args.lora,

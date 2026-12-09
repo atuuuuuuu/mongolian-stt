@@ -6,7 +6,6 @@ import json
 import os
 import time
 
-from transformers import TrainerCallback
 
 RUN_DIR = "run"
 
@@ -15,6 +14,12 @@ def event(msg: str):
     os.makedirs(RUN_DIR, exist_ok=True)
     with open(os.path.join(RUN_DIR, "events.log"), "a", encoding="utf-8") as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {msg}\n")
+
+
+try:
+    from transformers import TrainerCallback
+except ImportError:  # queue_runs.py imports this file without needing transformers
+    TrainerCallback = object
 
 
 class ProgressCallback(TrainerCallback):
@@ -37,10 +42,7 @@ class ProgressCallback(TrainerCallback):
             epoch=state.epoch or 0, elapsed=elapsed, updated=time.time(),
             sec_per_step=elapsed / done if done else None,
             eta=elapsed / done * left if done else None, **extra)
-        tmp = os.path.join(RUN_DIR, "progress.json.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.state, f)
-        os.replace(tmp, os.path.join(RUN_DIR, "progress.json"))
+        _save(self.state)
 
     def on_train_begin(self, args, state, control, **kw):
         self.t0, self.step0 = time.time(), state.global_step
@@ -100,7 +102,19 @@ def mark(status: str, msg: str, reset: bool = False, **extra):
             pass
     state.update(extra)
     state.update(status=status, updated=time.time())
+    _save(state)
+    event(msg)
+
+
+def _save(state):
+    """Replace progress.json. On Windows this fails while the monitor is reading it, so retry,
+    and never let a progress file stop the training."""
+    path = os.path.join(RUN_DIR, "progress.json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(state, f)
-    os.replace(path + ".tmp", path)
-    event(msg)
+    for _ in range(20):
+        try:
+            os.replace(path + ".tmp", path)
+            return
+        except PermissionError:
+            time.sleep(0.05)

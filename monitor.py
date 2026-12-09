@@ -19,8 +19,7 @@ RUN = os.path.join(HERE, "run")
 PROGRESS, EVENTS, LOG, PID = (os.path.join(RUN, n) for n in ("progress.json", "events.log", "train.log", "train.pid"))
 
 HUB_REPO = "usukhbayar69/whisper-turbo-mn-lora"
-TRAIN_ARGS = ["train.py", "--lora", "--hub-repo", HUB_REPO, "--batch", "4", "--accum", "8",
-              "--epochs", "3", "--save-steps", "500"]
+TRAIN_ARGS = ["queue_runs.py"]  # job list lives in queue_runs.py
 
 C = dict(bg="#0f1115", panel="#171a21", line="#262b36", text="#e6e8ee", dim="#8b93a7",
          accent="#5b8cff", accent2="#8f6bff", good="#3ecf8e", warn="#f5b04b", bad="#ff6b6b",
@@ -180,6 +179,7 @@ class App(tk.Tk):
             pass
         self.minsize(760, 640)
         self.raw = tk.BooleanVar(value=False)
+        self.hub = None
         self.log_pos = {}
         self.last_gpu = 0
         self._build()
@@ -200,7 +200,7 @@ class App(tk.Tk):
         self.btns.pack(side="right")
         self.start_btn = self._button(self.btns, "Start training", self.start, C["accent"])
         self.stop_btn = self._button(self.btns, "Stop and save", self.stop, C["panel"])
-        self._button(self.btns, "Hugging Face", lambda: webbrowser.open(f"https://huggingface.co/{HUB_REPO}"), C["panel"])
+        self._button(self.btns, "Hugging Face", lambda: webbrowser.open(f"https://huggingface.co/{self.hub or HUB_REPO}"), C["panel"])
         self._button(self.btns, "Folder", lambda: os.startfile(HERE), C["panel"])
 
         tabs = tk.Frame(self, bg=C["bg"])
@@ -401,12 +401,11 @@ class App(tk.Tk):
     def model_source(self, key):
         if key == "plain":
             return "openai/whisper-large-v3-turbo", None
+        import glob
         if key == "final":
-            local = os.path.join(HERE, "ckpt", "merged")
-            return (local if os.path.isdir(local) else f"{HUB_REPO}-merged"), None
-        ck = os.path.join(HERE, "ckpt")
-        dirs = [os.path.join(ck, d) for d in os.listdir(ck)] if os.path.isdir(ck) else []
-        dirs = [d for d in dirs if os.path.isfile(os.path.join(d, "adapter_config.json"))]
+            merged = sorted(glob.glob(os.path.join(HERE, "ckpt*", "merged")), key=os.path.getmtime)
+            return (merged[-1] if merged else f"{HUB_REPO}-merged"), None
+        dirs = [os.path.dirname(f) for f in glob.glob(os.path.join(HERE, "ckpt*", "*", "adapter_config.json"))]
         if not dirs:
             raise RuntimeError("No checkpoint yet. The first one is saved after 500 training steps.")
         return "openai/whisper-large-v3-turbo", max(dirs, key=os.path.getmtime)
@@ -494,7 +493,8 @@ class App(tk.Tk):
 
     def refresh(self):
         try:
-            s = json.load(open(PROGRESS, encoding="utf-8"))
+            with open(PROGRESS, encoding="utf-8") as f:  # close fast: training replaces this file
+                s = json.load(f)
         except (OSError, ValueError):
             s = {}
         alive = self.running()
@@ -508,6 +508,7 @@ class App(tk.Tk):
         self.stop_btn.config(fg=C["text"] if alive else C["dim"])
 
         info = s.get("info") or {}
+        self.hub = info.get("hub")
         parts = [info.get("model", "").split("/")[-1], info.get("mode") and f"{info['mode']} training",
                  info.get("train_clips") and f"{info['train_clips']:,} clips",
                  info.get("batch") and f"batch {info['batch']}", info.get("hub") and f"saving to {info['hub']}"]
