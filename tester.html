@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mongolian STT test</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --sky: #E8EEF7;      /* page */
+    --felt: #FFFFFF;     /* panels */
+    --ink: #17213A;      /* text */
+    --mute: #66718C;     /* secondary text */
+    --line: #D3DCEA;     /* borders */
+    --blue: #2148C0;     /* Mongolian blue: idle, links */
+    --gold: #E2A11B;     /* recording */
+    --red: #B4322A;      /* errors */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--sky);
+    color: var(--ink);
+    font: 400 16px/1.5 Onest, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh;
+  }
+  button, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 18px 28px; flex-wrap: wrap;
+  }
+  h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  h1 span { color: var(--mute); font-weight: 400; }
+
+  .model { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .model select {
+    background: var(--felt); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 12px; max-width: 360px; cursor: pointer;
+  }
+  .model .meta { color: var(--mute); font-size: 14px; }
+  .linkbtn { background: none; border: 0; color: var(--blue); cursor: pointer; padding: 4px; font-size: 14px; }
+  .linkbtn:hover { text-decoration: underline; }
+
+  main { max-width: 880px; margin: 0 auto; padding: 8px 28px 64px; }
+
+  .stage { display: grid; justify-items: center; gap: 14px; padding: 18px 0 30px; }
+  #toono {
+    width: 196px; height: 196px; border-radius: 50%; border: 0; padding: 0;
+    background: none; cursor: pointer; position: relative;
+  }
+  #toono svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  #toono .ring { fill: var(--felt); stroke: var(--blue); stroke-width: 6; transition: stroke .2s; }
+  #toono .hub { fill: var(--blue); transition: fill .2s; }
+  #toono .spoke { stroke: var(--blue); stroke-width: 5; stroke-linecap: round; transition: stroke .2s; }
+  #toono:hover .ring { stroke-width: 8; }
+  .rec #toono .ring, .rec #toono .spoke { stroke: var(--gold); }
+  .rec #toono .hub { fill: var(--gold); }
+  .busy #toono svg .spokes { animation: turn 2.4s linear infinite; transform-origin: 100px 100px; }
+  .busy #toono { cursor: progress; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .busy #toono svg .spokes { animation: none; opacity: .5; } }
+
+  .hint { color: var(--mute); font-size: 15px; text-align: center; min-height: 24px; }
+  .hint kbd {
+    font: 500 13px Onest, sans-serif; border: 1px solid var(--line); border-bottom-width: 2px;
+    border-radius: 5px; padding: 1px 6px; background: var(--felt); color: var(--ink);
+  }
+  .timer { font-variant-numeric: tabular-nums; color: var(--gold); font-weight: 600; }
+
+  .result {
+    background: var(--felt); border: 1px solid var(--line); border-radius: 18px;
+    padding: 26px 30px 18px; min-height: 150px;
+  }
+  .text {
+    font: 400 30px/1.45 Literata, Georgia, serif; margin: 0 0 18px; min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+  .text.empty { color: var(--mute); font-size: 20px; font-family: Onest, sans-serif; }
+  .text.error { color: var(--red); font-size: 18px; font-family: Onest, sans-serif; }
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+          border-top: 1px solid var(--line); padding-top: 12px; color: var(--mute); font-size: 14px; }
+  .foot .actions { display: flex; gap: 6px; }
+  .btn {
+    border: 1px solid var(--line); background: var(--sky); border-radius: 9px; padding: 6px 12px;
+    cursor: pointer; font-size: 14px;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+  .btn:disabled { opacity: .45; cursor: default; }
+
+  h2 { font-size: 15px; font-weight: 600; margin: 34px 0 10px; }
+  ol.history { list-style: none; margin: 0; padding: 0; }
+  ol.history li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  ol.history .t { font: 400 19px/1.45 Literata, Georgia, serif; }
+  ol.history .m { color: var(--mute); font-size: 13px; }
+  .empty-list { color: var(--mute); font-size: 15px; }
+
+  .drop {
+    position: fixed; inset: 0; background: rgba(33, 72, 192, .1); border: 4px dashed var(--blue);
+    display: none; align-items: center; justify-content: center; font-size: 22px; font-weight: 600;
+    color: var(--blue); pointer-events: none;
+  }
+  .dragging .drop { display: flex; }
+
+  @media (max-width: 600px) {
+    header, main { padding-left: 16px; padding-right: 16px; }
+    .text { font-size: 24px; }
+    #toono { width: 160px; height: 160px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mongolian STT <span>test</span></h1>
+  <div class="model">
+    <label for="model" class="meta">Model</label>
+    <select id="model" aria-describedby="modelmeta"><option>Checking Hugging Face…</option></select>
+    <span id="modelmeta" class="meta"></span>
+    <button class="linkbtn" id="refresh" title="Look for a newer checkpoint">Check for newer</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage" aria-live="polite">
+    <button id="toono" aria-label="Start recording">
+      <svg viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="ring" cx="100" cy="100" r="92"/>
+        <g class="spokes" id="spokes"></g>
+        <circle class="hub" cx="100" cy="100" r="15"/>
+      </svg>
+    </button>
+    <div class="hint" id="hint">Click the ring or press <kbd>Space</kbd> and speak Mongolian</div>
+  </section>
+
+  <section class="result" aria-live="polite">
+    <p class="text empty" id="text">Your words will appear here.</p>
+    <div class="foot">
+      <span id="stats">No audio yet</span>
+      <div class="actions">
+        <button class="btn" id="again" disabled title="Run the last audio through the selected model">Run again</button>
+        <button class="btn" id="copy" disabled>Copy</button>
+        <button class="btn" id="file">Open audio file</button>
+        <input type="file" id="picker" accept="audio/*,video/*" hidden>
+      </div>
+    </div>
+  </section>
+
+  <h2>Earlier</h2>
+  <ol class="history" id="history"><li class="empty-list">Nothing yet. Each result stays here so you can compare models.</li></ol>
+</main>
+<div class="drop">Drop audio to transcribe</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SR = 16000, N = 24;
+let models = {}, recording = null, lastAudio = null, busy = false, history = [];
+
+// toono spokes
+const spokes = [];
+for (let i = 0; i < N; i++) {
+  const a = i / N * Math.PI * 2, l = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  l.setAttribute("class", "spoke");
+  $("spokes").appendChild(l); spokes.push([a, l]);
+}
+function drawSpokes(levels) {
+  spokes.forEach(([a, l], i) => {
+    const v = levels ? levels[i] : 0, r1 = 24, r2 = 52 + v * 32;
+    l.setAttribute("x1", 100 + Math.cos(a) * r1); l.setAttribute("y1", 100 + Math.sin(a) * r1);
+    l.setAttribute("x2", 100 + Math.cos(a) * r2); l.setAttribute("y2", 100 + Math.sin(a) * r2);
+  });
+}
+drawSpokes();
+
+function state(s) { document.body.className = s || ""; }
+function show(text, cls) { const t = $("text"); t.textContent = text; t.className = "text" + (cls ? " " + cls : ""); }
+
+// models
+async function loadModels() {
+  $("modelmeta").textContent = "";
+  const r = await fetch("/api/models").then(r => r.json());
+  const sel = $("model"); sel.innerHTML = ""; models = {};
+  const add = (group, list) => {
+    const g = document.createElement("optgroup"); g.label = group;
+    list.forEach(m => { models[m.id] = m; const o = new Option(m.label, m.id); g.appendChild(o); });
+    if (list.length) sel.appendChild(g);
+  };
+  add("Ours (newest first)", r.ours); add("Compare with", r.compare);
+  if (r.loaded && models[r.loaded]) sel.value = r.loaded;
+  meta();
+  if (r.error) $("modelmeta").textContent = r.error;
+  else if (!r.ours.length) $("modelmeta").textContent = "No checkpoint of ours on Hugging Face yet";
+}
+function meta() {
+  const m = models[$("model").value]; if (!m) return;
+  const bits = [];
+  if (m.step != null) bits.push(`step ${m.step}`);
+  if (m.wer != null) bits.push(`${m.wer}% words wrong at last check`);
+  if (m.updated) bits.push(`saved ${m.updated.replace("T", " ")} UTC`);
+  $("modelmeta").textContent = bits.join(", ");
+}
+$("model").addEventListener("change", () => { meta(); if (lastAudio) $("again").disabled = false; });
+$("refresh").addEventListener("click", loadModels);
+
+// recording
+async function start() {
+  if (busy) return;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false } }); }
+  catch (e) { show("The microphone is blocked. Allow it for this window (lock icon next to the address), then try again.", "error"); return; }
+  const ctx = new AudioContext({ sampleRate: SR });
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const an = ctx.createAnalyser(); an.fftSize = 64;
+  const chunks = [], t0 = performance.now();
+  proc.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(an); src.connect(proc); proc.connect(ctx.destination);
+  const buf = new Uint8Array(an.frequencyBinCount);
+  const tick = () => {
+    if (!recording) return;
+    an.getByteFrequencyData(buf);
+    drawSpokes(spokes.map((_, i) => buf[(i % (buf.length - 2)) + 1] / 255));
+    const s = (performance.now() - t0) / 1000;
+    $("hint").innerHTML = `<span class="timer">${s.toFixed(1)} s</span> &nbsp;Listening. Click or press <kbd>Space</kbd> to stop`;
+    requestAnimationFrame(tick);
+  };
+  recording = { stream, ctx, chunks };
+  state("rec"); $("toono").setAttribute("aria-label", "Stop recording"); tick();
+}
+async function stop() {
+  const { stream, ctx, chunks } = recording; recording = null;
+  stream.getTracks().forEach(t => t.stop()); await ctx.close();
+  drawSpokes(); $("toono").setAttribute("aria-label", "Start recording");
+  const n = chunks.reduce((a, c) => a + c.length, 0), audio = new Float32Array(n);
+  let o = 0; chunks.forEach(c => { audio.set(c, o); o += c.length; });
+  transcribe(audio);
+}
+$("toono").addEventListener("click", () => recording ? stop() : start());
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" && !e.repeat && !["SELECT", "INPUT"].includes(e.target.tagName)) {
+    e.preventDefault(); recording ? stop() : start();
+  }
+});
+
+// files
+async function fromFile(file) {
+  if (busy || !file) return;
+  show(`Reading ${file.name}…`, "empty");
+  try {
+    const raw = await new AudioContext().decodeAudioData(await file.arrayBuffer());
+    const off = new OfflineAudioContext(1, Math.ceil(raw.duration * SR), SR);
+    const s = off.createBufferSource(); s.buffer = raw; s.connect(off.destination); s.start();
+    transcribe((await off.startRendering()).getChannelData(0));
+  } catch (e) { show(`Couldn't read ${file.name}. Try a WAV, MP3, M4A or FLAC file.`, "error"); }
+}
+$("file").addEventListener("click", () => $("picker").click());
+$("picker").addEventListener("change", e => fromFile(e.target.files[0]));
+let depth = 0;
+addEventListener("dragenter", e => { e.preventDefault(); depth++; document.documentElement.classList.add("dragging"); });
+addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.documentElement.classList.remove("dragging"); } });
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); depth = 0; document.documentElement.classList.remove("dragging"); fromFile(e.dataTransfer.files[0]); });
+
+// transcribe
+async function transcribe(audio) {
+  lastAudio = audio; busy = true; state("busy");
+  const id = $("model").value, m = models[id];
+  const loaded = await fetch("/api/models").then(r => r.json()).then(r => r.loaded).catch(() => null);
+  $("hint").textContent = loaded === id ? "Writing it down…" : `Loading ${m ? m.label : id} first. The first time downloads it, so this can take a few minutes.`;
+  $("again").disabled = $("copy").disabled = true;
+  try {
+    const r = await fetch("/api/transcribe", { method: "POST", headers: { "X-Model": id }, body: audio.buffer.slice(0) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    show(j.text || "(no words heard)", j.text ? "" : "empty");
+    const label = m ? m.label + (m.step != null ? `, step ${m.step}` : "") : id;
+    $("stats").textContent = `${j.seconds} s for ${j.audio_seconds} s of audio, ${label}`;
+    $("copy").disabled = !j.text;
+    history.unshift({ text: j.text, meta: `${label}, ${j.seconds} s` });
+    renderHistory();
+  } catch (e) {
+    show(e.message.includes("Failed to fetch") ? "The app's server stopped. Start it again with: uv run tester.py" : e.message, "error");
+  }
+  busy = false; state(""); $("again").disabled = false;
+  $("hint").innerHTML = 'Click the ring or press <kbd>Space</kbd> and speak Mongolian';
+}
+function renderHistory() {
+  const ol = $("history"); ol.innerHTML = "";
+  history.slice(1).forEach(h => {
+    const li = document.createElement("li");
+    li.innerHTML = '<div class="t"></div><div class="m"></div>';
+    li.querySelector(".t").textContent = h.text || "(no words heard)";
+    li.querySelector(".m").textContent = h.meta;
+    ol.appendChild(li);
+  });
+  if (!ol.children.length) ol.innerHTML = '<li class="empty-list">Nothing yet. Each result stays here so you can compare models.</li>';
+}
+$("again").addEventListener("click", () => lastAudio && !busy && transcribe(lastAudio));
+$("copy").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($("text").textContent);
+  $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy", 1400);
+});
+
+loadModels().catch(() => $("modelmeta").textContent = "Server not running. Start it with: uv run tester.py");
+</script>
+</body>
+</html>

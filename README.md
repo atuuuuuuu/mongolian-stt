@@ -44,3 +44,7 @@ GPU: open [`colab.ipynb`](colab.ipynb) in Kaggle (GPU T4 x2, Internet on) or Goo
 ## License
 
 Code: MIT. Models inherit the CC-BY-4.0 attribution terms of their training data.
+
+## Try it on a Mac
+
+`uv run tester.py` opens a test window: click the ring (or press Space) and speak, or drop an audio file. It lists the newest checkpoint of each of our Hugging Face repos plus two models to compare against.
