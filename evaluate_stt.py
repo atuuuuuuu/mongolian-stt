@@ -68,7 +68,7 @@ def main():
     out = out_dir / f"{args.set}__{args.model.replace('/', '__')}.jsonl"
     t0 = time.time()
     audio_sec = 0.0
-    with out.open("w") as f:
+    with out.open("w", encoding="utf-8") as f:
         for i in range(0, len(ds), args.batch):
             rows = ds[i:i + args.batch]
             wavs = [to_16k(a) for a in rows["audio"]]
