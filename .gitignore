@@ -7,3 +7,4 @@ ckpt-test/
 run/
 *.log
 ckpt-decoder/
+models/

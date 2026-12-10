@@ -61,23 +61,25 @@ def main():
 
     run = ct2_runner(args.model) if args.ct2 else hf_runner(args.model)
     ds, col = load_set("fleurs", args.limit)
-    wavs = [to_16k(a) for a in ds["audio"]]
+    audio = ds["audio"]  # still encoded; decoded a batch at a time to keep RAM low
     refs_raw = ds[col]
+    first = [to_16k(a) for a in audio[:40]]
 
-    run(wavs[:2])  # warm up
+    run(first[:2])  # warm up
     lat = []
-    for w in wavs[:40]:
+    for w in first:
         torch.cuda.synchronize()
         t = time.perf_counter()
         run([w])
         torch.cuda.synchronize()
         lat.append(time.perf_counter() - t)
-    audio_s = statistics.median(len(w) / 16000 for w in wavs[:40])
+    audio_s = statistics.median(len(w) / 16000 for w in first)
+    del first
 
     hyps = []
-    for i in range(0, len(wavs), args.batch):
-        hyps += run(wavs[i:i + args.batch])
-        print(f"{len(hyps)}/{len(wavs)}", flush=True)
+    for i in range(0, len(audio), args.batch):
+        hyps += run([to_16k(a) for a in audio[i:i + args.batch]])
+        print(f"{len(hyps)}/{len(audio)}", flush=True)
 
     pairs = [(normalize(r), normalize(h)) for r, h in zip(refs_raw, hyps) if normalize(r)]
     refs, hy = [p[0] for p in pairs], [p[1] for p in pairs]
