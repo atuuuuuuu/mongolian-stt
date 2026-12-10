@@ -23,10 +23,11 @@ from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 from transformers import WhisperForConditionalGeneration, WhisperProcessor, pipeline
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = 8765
+PORT = 8766  # stt_server.py uses 8765
 SR = 16000
 OWNER = "usukhbayar69"
-COMPARE = [("Tsedee/whisper-large-v3-turbo-mn-2", "Tsedee turbo (not ours)"),
+COMPARE = [("BuzzASR/mongolian", "BuzzASR (not ours, MIT)"),
+           ("Tsedee/whisper-large-v3-turbo-mn-2", "Tsedee turbo (not ours)"),
            ("openai/whisper-large-v3-turbo", "Plain Whisper turbo")]
 DEVICE = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 DTYPE = torch.float32 if DEVICE == "cpu" else torch.float16  # 32-bit swaps on an 8 GB Mac
@@ -36,26 +37,35 @@ lock = threading.Lock()
 current = {"id": None, "pipe": None}
 
 
+def train_state(repo):
+    """(step, total steps, last validation % words wrong) from a training repo, or Nones."""
+    try:
+        st = json.load(open(hf_hub_download(repo, "last-checkpoint/trainer_state.json")))
+        evals = [h["eval_wer"] for h in st.get("log_history", []) if "eval_wer" in h]
+        return st.get("global_step"), st.get("max_steps"), round(evals[-1], 1) if evals else None
+    except Exception:
+        return None, None, None
+
+
 def our_models():
-    """Our repos that hold a model, newest first, with training step and last validation score."""
-    out = []
+    """Our repos that hold a model, newest first. A ready "-merged" copy replaces its adapter repo."""
+    infos = {}
     for m in api.list_models(author=OWNER, sort="lastModified"):
         info = api.model_info(m.id, files_metadata=False)
         files = {s.rfilename for s in info.siblings}
-        if "adapter_config.json" not in files and "config.json" not in files:
-            continue  # empty repo: training never saved here
-        step = wer = None
-        if "last-checkpoint/trainer_state.json" in files:
-            try:
-                st = json.load(open(hf_hub_download(m.id, "last-checkpoint/trainer_state.json", revision=info.sha)))
-                step = st.get("global_step")
-                evals = [h["eval_wer"] for h in st.get("log_history", []) if "eval_wer" in h]
-                wer = round(evals[-1], 1) if evals else None
-            except Exception:
-                pass
-        name = m.id.split("/")[1].replace("whisper-turbo-mn", "ours").replace("ours-", "ours: ")
-        out.append({"id": m.id, "label": name, "step": step, "wer": wer, "updated": str(info.last_modified)[:16],
-                    "sha": info.sha})
+        if "adapter_config.json" in files or "config.json" in files:  # else empty: training never saved
+            infos[m.id] = info
+    out = []
+    for repo, info in infos.items():
+        if repo + "-merged" in infos:
+            continue
+        train_repo = repo.removesuffix("-merged")
+        step, total, wer = train_state(train_repo)
+        name = train_repo.split("/")[1].replace("whisper-turbo-mn", "ours").replace("ours-", "ours: ")
+        name = name.replace("ours: lora", "ours: full model").replace("ours: decoder", "ours: decoder only")
+        if step and total:
+            name += f" ({round(100 * step / total)}% trained)"
+        out.append({"id": repo, "label": name, "step": step, "wer": wer, "updated": str(info.last_modified)[:16]})
     return out
 
 
