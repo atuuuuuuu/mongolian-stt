@@ -35,13 +35,21 @@ def hf_runner(name):
     return run
 
 
+def prompt_ids(path) -> list[int]:
+    """Decoder prompt from generation_config.json. BuzzASR's tokenizer gives other ids for the token
+    names (<|mn|> etc.), so the names can't be used."""
+    g = json.loads((Path(path) / "generation_config.json").read_text(encoding="utf-8"))
+    return [g["decoder_start_token_id"], g["lang_to_id"]["<|mn|>"], g["task_to_id"]["transcribe"],
+            g["no_timestamps_token_id"]]
+
+
 def ct2_runner(path):
     import ctranslate2
     from transformers import WhisperProcessor
     model = ctranslate2.models.Whisper(path, device="cuda", compute_type="int8_float16")
     proc = WhisperProcessor.from_pretrained(path)
     tok = proc.tokenizer
-    prompt = tok.convert_tokens_to_ids(["<|startoftranscript|>", "<|mn|>", "<|transcribe|>", "<|notimestamps|>"])
+    prompt = prompt_ids(path)
 
     def run(wavs):
         feats = proc(wavs, sampling_rate=16000, return_tensors="np").input_features

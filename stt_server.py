@@ -8,7 +8,7 @@ and any DUUDLAGA_API_KEY. Speaks the bot's "conversation mode":
                          text {"type":"finalize"} -> {"type":"utterance_end","seq":n,"text":...}
   POST /v1/stt/transcriptions  (multipart "file", a wav) -> {"text": ...}
 
-    .venv/Scripts/python.exe stt_server.py                       # models/buzz-ct2 if present, else BuzzASR/mongolian
+    .venv/Scripts/python.exe stt_server.py                       # models/buzz-ct2-int8 if present, else BuzzASR/mongolian
     .venv/Scripts/python.exe stt_server.py --model models/buzz-ct2 --compute int8_float16
 """
 import argparse
@@ -46,8 +46,8 @@ class Engine:
         if self.ct2:
             import ctranslate2
             self.model = ctranslate2.models.Whisper(model, device="cuda", compute_type=compute)
-            self.prompt = self.tok.convert_tokens_to_ids(
-                ["<|startoftranscript|>", "<|mn|>", "<|transcribe|>", "<|notimestamps|>"])
+            from bench_buzz import prompt_ids  # BuzzASR's token names map to other ids
+            self.prompt = prompt_ids(model)
         else:
             import torch
             from transformers import WhisperForConditionalGeneration
@@ -158,7 +158,7 @@ def build_app(engine: Engine) -> FastAPI:
 
 def main():
     ap = argparse.ArgumentParser()
-    default = "models/buzz-ct2" if Path("models/buzz-ct2/model.bin").exists() else "BuzzASR/mongolian"
+    default = "models/buzz-ct2-int8" if Path("models/buzz-ct2-int8/model.bin").exists() else "BuzzASR/mongolian"
     ap.add_argument("--model", default=default)
     ap.add_argument("--compute", default="int8_float16", help="CTranslate2 only: int8_float16, float16, int8")
     ap.add_argument("--host", default="127.0.0.1")
